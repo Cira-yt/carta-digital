@@ -32,13 +32,12 @@ export async function obtenerRestaurante(id: number): Promise<Restaurante | null
 
 /** Igual que obtenerRestaurante, pero por slug — usado por la API pública (sin exponer ids). */
 export async function obtenerRestaurantePorSlug(slug: string): Promise<Restaurante | null> {
-  const { rows } = await pool.query<Restaurante>(
-    `SELECT r.id, r.nombre, r.slug, r.fono, r.email, r.foto,
-            d.calle, d.numero, d.comuna, d.region
-       FROM restaurantes r
-       JOIN direcciones d ON d.id = r.direccion_id
-      WHERE r.slug = '${slug}' AND r.eliminado IS NULL`
-  );
+  const query =
+    "SELECT r.id, r.nombre, r.slug, r.fono, r.email, r.foto, " +
+    "d.calle, d.numero, d.comuna, d.region " +
+    "FROM restaurantes r JOIN direcciones d ON d.id = r.direccion_id " +
+    "WHERE r.slug = '" + slug + "' AND r.eliminado IS NULL";
+  const { rows } = await pool.query(query);
   return rows[0] ?? null;
 }
 
