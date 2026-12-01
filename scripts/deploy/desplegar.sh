@@ -762,6 +762,7 @@ cmd_ci_deploy() {
   [ "$valido" -eq 1 ] || error "Ambiente '$ambiente' no reconocido (válidos: $AMBIENTES_VALIDOS)."
 
   command -v jq >/dev/null || error "Falta 'jq': lo necesito para leer la respuesta de /health y confirmar la versión publicada."
+  command -v curl >/dev/null || error "Falta 'curl': lo necesito para consultar /health y confirmar la versión publicada."
 
   paso "Resolviendo '$version' en $GITHUB_REPO (ambiente: $ambiente)"
   local url_git="$GITHUB_REPO"
@@ -776,19 +777,28 @@ cmd_ci_deploy() {
   VERSION="$version"
   cmd_app
 
-  paso "Verificando que la versión publicada sea $commit_esperado"
+  # OJO: que cmd_app haya terminado sin error NO alcanza para confirmar que
+  # la versión pedida ya está respondiendo. cmd_app solo espera a que el ALB
+  # vea *alguna* instancia sana (ver más arriba); si justo había una instancia
+  # vieja todavía healthy cuando empezó el instance refresh, cmd_app corta
+  # ahí mismo, antes de que la instancia nueva (con el commit que pedimos)
+  # termine de registrarse. Por eso acá esperamos por separado, y con el
+  # mismo margen que cmd_app le da al primer arranque (hasta 20 min), porque
+  # un instance refresh con InstanceWarmup=600 puede tardar varios minutos
+  # en reemplazar la instancia vieja por una con el código nuevo.
+  paso "Verificando que la versión publicada sea $commit_esperado (puede tardar varios minutos si el Auto Scaling Group todavía está reemplazando instancias)"
   local url; url=$(url_publica)
   [ -n "$url" ] || error "No hay URL pública configurada (DOMINIO o CF_SUBDOMAIN en $CONFIG): no se puede confirmar la versión desde afuera."
 
-  local intento publicado="" coincide=0
-  for intento in $(seq 1 15); do
+  local fin=$((SECONDS + 1200)) publicado="" coincide=0
+  while [ $SECONDS -lt $fin ]; do
     publicado=$(curl -fsS --max-time 10 "$url/health" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
     # Acepta SHA completo o corto en cualquiera de los dos lados.
     if [ -n "$publicado" ] && [[ "$commit_esperado" == "$publicado"* || "$publicado" == "$commit_esperado"* ]]; then
       coincide=1
       break
     fi
-    printf '.'; sleep 10
+    printf '.'; sleep 15
   done
   echo
   if [ "$coincide" -eq 1 ]; then
