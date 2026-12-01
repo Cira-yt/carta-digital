@@ -386,7 +386,7 @@ pipeline {
       steps {
         sh '''
           docker run --rm -v "$WORKSPACE:/src" returntocorp/semgrep:latest \
-            semgrep scan --config p/owasp-top-ten --error --metrics=off /src
+            semgrep scan --config p/owasp-top-ten --config p/javascript --config p/security-audit --error --metrics=off /src
         '''
       }
       post {

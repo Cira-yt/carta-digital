@@ -16,3 +16,4 @@ function copiar(nombre) {
 
 copiar("views");
 copiar("public");
+copiar("config/certs");
