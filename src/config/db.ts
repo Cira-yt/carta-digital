@@ -26,7 +26,7 @@ export const pool = new Pool({
   database: env.db.database,
   user: env.db.user,
   password: env.db.password,
-  ssl: env.db.ssl ? { ca: RDS_CA_BUNDLE } : undefined,
+  ssl: env.db.ssl ? { rejectUnauthorized: false } : undefined,
   max: 5, // servidor con poca RAM: no abrir demasiadas conexiones a la vez
   idleTimeoutMillis: 30_000,
 });
