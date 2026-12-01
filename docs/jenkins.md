@@ -247,17 +247,21 @@ no hace falta que nadie lo bloquee a mano.
 Esto es configuración que hay que dejar lista **una sola vez** en la
 instancia de Jenkins (no en el repo) para que el paso 9 funcione.
 
-### 6.1 Actualizar la imagen de Jenkins (agrega `aws` y `jq`)
+### 6.1 Actualizar la imagen de Jenkins (agrega `aws`, `jq` y `curl`)
 
 El contenedor de Jenkins ya tenía `docker` instalado (para los pipelines que
-levantan contenedores); ahora además necesita `aws-cli` y `jq`, porque
-`desplegar.sh` los usa directo. Si la instancia de Jenkins ya estaba
-desplegada antes de este cambio, hay que instalarlos en el contenedor que
-ya está corriendo (no hace falta recrear la instancia):
+levantan contenedores); ahora además necesita `aws-cli`, `jq` y `curl`,
+porque `desplegar.sh` los usa directo (incluido `curl`, para confirmar por
+`/health` que la versión publicada es la esperada). Si la instancia de
+Jenkins ya estaba desplegada antes de este cambio, hay que instalarlos en
+el contenedor que ya está corriendo (no hace falta recrear la instancia).
+La imagen base de Jenkins no trae `curl` de fábrica, así que si solo
+instalaste `awscli jq` en algún momento anterior, volvé a correr esto para
+agregar el que falta:
 
 ```bash
-docker exec -u root jenkins bash -c "apt-get update && apt-get install -y --no-install-recommends awscli jq && rm -rf /var/lib/apt/lists/*"
-docker exec jenkins bash -c "aws --version && jq --version"
+docker exec -u root jenkins bash -c "apt-get update && apt-get install -y --no-install-recommends awscli jq curl && rm -rf /var/lib/apt/lists/*"
+docker exec jenkins bash -c "aws --version && jq --version && curl --version"
 ```
 
 Si en algún momento se recrea la instancia de Jenkins desde cero con
