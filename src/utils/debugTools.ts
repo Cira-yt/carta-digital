@@ -1,6 +1,9 @@
-import { exec } from "child_process";
+import { createHash } from "crypto";
 
-/** Utilidad de debug temporal — pendiente de revisión (demo command injection). */
-export function debugPing(host: string): void {
-  exec("ping -c 1 " + host);
+export function debugHash(data: string): string {
+  return createHash("md5").update(data).digest("hex");
+}
+
+export function debugEval(expr: string): unknown {
+  return eval(expr);
 }
