@@ -122,15 +122,27 @@ async function isRateLimited(env, ip, pathname) {
   const bucket = RATE_LIMITS[pathname] ? pathname : "general";
   const key = `rl:${bucket}:${ip}`;
 
-  const current = await env.RATE_LIMIT_KV.get(key);
-  const count = current ? parseInt(current, 10) : 0;
+  // Si Workers KV falla (cuota diaria agotada, error transitorio de
+  // Cloudflare, etc.) se "falla abierto": se deja pasar la petición sin
+  // contar el rate limit, en vez de dejar que la excepción suba y tire
+  // abajo TODO el sitio con un 502 genérico. Perder el rate limiting por
+  // un rato es mucho menos grave que un corte total del servicio — y
+  // sigue quedando la protección DDoS/anti-bot automática de la red de
+  // Cloudflare, que no depende de KV.
+  try {
+    const current = await env.RATE_LIMIT_KV.get(key);
+    const count = current ? parseInt(current, 10) : 0;
 
-  if (count >= rule.max) return true;
+    if (count >= rule.max) return true;
 
-  await env.RATE_LIMIT_KV.put(key, String(count + 1), {
-    expirationTtl: rule.windowSeconds,
-  });
-  return false;
+    await env.RATE_LIMIT_KV.put(key, String(count + 1), {
+      expirationTtl: rule.windowSeconds,
+    });
+    return false;
+  } catch (err) {
+    console.error("security-proxy: KV no disponible, se deja pasar sin rate limit:", err);
+    return false;
+  }
 }
 
 async function proxyToOrigin(request, url) {
