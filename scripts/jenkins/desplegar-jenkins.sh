@@ -160,8 +160,11 @@ mkdir -p /opt/jenkins-imagen
 cat > /opt/jenkins-imagen/Dockerfile <<'DOCKERFILE'
 FROM jenkins/jenkins:lts
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends docker.io docker-cli && rm -rf /var/lib/apt/lists/*
-RUN docker --version
+# docker.io/docker-cli: para que los pipelines puedan levantar contenedores (DooD).
+# awscli/jq/curl: para que el pipeline pueda invocar scripts/deploy/desplegar.sh
+# (etapa de despliegue, subcomando ci-deploy) directo desde el contenedor de Jenkins.
+RUN apt-get update && apt-get install -y --no-install-recommends docker.io docker-cli awscli jq curl && rm -rf /var/lib/apt/lists/*
+RUN docker --version && aws --version && jq --version
 USER jenkins
 DOCKERFILE
 docker build -t jenkins-con-docker /opt/jenkins-imagen

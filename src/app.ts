@@ -56,8 +56,14 @@ export function createApp(): Express {
     );
   });
 
-  // Usado por Docker/Jenkins para verificar que la app está viva.
-  app.get("/health", (_req, res) => res.status(200).json({ ok: true }));
+  // Usado por Docker/Jenkins para verificar que la app está viva, y por
+  // scripts/deploy/desplegar.sh (subcomando ci-deploy) para confirmar que la
+  // versión que responde en AWS es la que efectivamente se pidió desplegar.
+  // GIT_COMMIT lo inyecta el script de despliegue (commit real desplegado en
+  // la instancia); no es secreto, así que no hay problema en exponerlo.
+  app.get("/health", (_req, res) =>
+    res.status(200).json({ ok: true, commit: process.env.GIT_COMMIT || "desconocido" })
+  );
 
   app.use("/admin", adminRouter);
   app.use("/api", router);

@@ -144,6 +144,39 @@ pipeline {
         }
       }
     }
+
+    // Esta etapa es la única diferencia real con el resto del pipeline: las
+    // anteriores corren siempre (en cada PR y en cada build de main) y son
+    // solo de VERIFICACIÓN; esta además DESPLIEGA, y por eso:
+    //   - Solo corre en builds de la rama main (post-merge), nunca en un PR
+    //     todavía sin aprobar/mergear — "when { branch 'main' }".
+    //   - Solo se llega a ejecutar si TODAS las etapas anteriores pasaron:
+    //     es el comportamiento por defecto de un Pipeline declarativo
+    //     (si una etapa falla, las siguientes no corren), así que un
+    //     control de seguridad que falle (Tests, gitleaks, npm audit,
+    //     Semgrep) bloquea el despliegue sin necesidad de lógica adicional.
+    //   - Invoca el script versionado en Git (scripts/deploy/desplegar.sh),
+    //     nunca pasos sueltos: Jenkins decide SI desplegar, el script decide
+    //     CÓMO.
+    stage('Despliegue en AWS (ambiente de pruebas)') {
+      when { branch 'main' }
+      environment {
+        // deploy.env tiene contraseñas (nunca va al repo, ver .gitignore):
+        // vive en el host de Jenkins, en una ruta persistente dentro de
+        // jenkins_home (sobrevive a reinicios del contenedor/la instancia),
+        // no en el workspace (que se vuelve a clonar en cada build).
+        CONFIG = '/var/jenkins_home/deploy.env'
+      }
+      steps {
+        withCredentials([
+          string(credentialsId: 'aws-access-key-id',     variable: 'AWS_ACCESS_KEY_ID'),
+          string(credentialsId: 'aws-secret-access-key', variable: 'AWS_SECRET_ACCESS_KEY'),
+          string(credentialsId: 'aws-session-token',     variable: 'AWS_SESSION_TOKEN')
+        ]) {
+          sh 'bash scripts/deploy/desplegar.sh ci-deploy pruebas "$GIT_COMMIT"'
+        }
+      }
+    }
   }
 
   post {
