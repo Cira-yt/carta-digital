@@ -598,6 +598,47 @@ CUERPO
   } > "$1"
 }
 
+# =============================================================================
+# Respaldo para cuando "autoscaling:StartInstanceRefresh" está bloqueado (pasa
+# en AWS Academy Learner Lab: la organización lo deniega explícitamente con
+# una Service Control Policy, y eso no lo podemos levantar nosotros). Sin esa
+# API no hay manera "oficial" de hacer un rolling replace, así que lo hacemos
+# a mano: identificamos qué instancias quedaron con una versión vieja del
+# Launch Template y las vamos terminando de a una con EC2 (acción básica, sí
+# permitida); el Auto Scaling Group detecta la capacidad faltante y levanta
+# el reemplazo solo, ya con la versión nueva. Esperamos a que ese reemplazo
+# esté sano antes de seguir con la próxima, para no tirar abajo más de una
+# instancia a la vez.
+# =============================================================================
+reemplazar_instancias_viejas() {
+  local version_actual instancias id version
+  version_actual=$(aws ec2 describe-launch-templates --launch-template-names "$LT_NAME" \
+    --query 'LaunchTemplates[0].DefaultVersionNumber' --output text)
+
+  instancias=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG_NAME" \
+    --query 'AutoScalingGroups[0].Instances[].[InstanceId,LaunchTemplate.Version]' --output text)
+
+  while IFS="$(printf '\t')" read -r id version; do
+    [ -n "$id" ] || continue
+    [ "$version" = "$version_actual" ] && continue
+    paso "Reemplazando instancia vieja $id (plantilla v${version:-?}, la actual es v$version_actual)"
+    aws ec2 terminate-instances --instance-ids "$id" >/dev/null
+    local fin=$((SECONDS + 900)) sanas=0
+    while [ $SECONDS -lt $fin ]; do
+      sanas=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
+        --query 'length(TargetHealthDescriptions[?TargetHealth.State==`healthy`])' --output text)
+      [ "$sanas" -ge "$ASG_DESIRED" ] 2>/dev/null && break
+      printf '.'; sleep 15
+    done
+    echo
+    if [ "$sanas" -ge "$ASG_DESIRED" ] 2>/dev/null; then
+      ok "Reemplazo de $id listo ($sanas instancia(s) sana(s))."
+    else
+      aviso "Pasaron 15 min y todavía no hay $ASG_DESIRED instancia(s) sana(s) tras terminar $id. Revisá 'desplegar.sh estado'."
+    fi
+  done <<< "$instancias"
+}
+
 cmd_app() {
   [ -n "${APP_SG_ID:-}" ] || cmd_red
   DB_HOST="${DB_HOST:-$(rds_endpoint)}"
@@ -703,10 +744,22 @@ JSON
       --min-size "$ASG_MIN" --max-size "$ASG_MAX" --desired-capacity "$ASG_DESIRED"
     if [ "${LT_ACTUALIZADO:-0}" = 1 ]; then
       # Redeploy sin cortar el servicio: reemplaza las instancias de a una.
-      aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NAME" \
-        --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":600}' >/dev/null 2>&1 \
-        && ok "Instance refresh iniciado (las instancias se reemplazan con la versión nueva, de a una)" \
-        || aviso "Ya había un instance refresh en curso."
+      local salida_refresh
+      salida_refresh=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NAME" \
+        --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":600}' 2>&1)
+      if [ $? -eq 0 ]; then
+        ok "Instance refresh iniciado (las instancias se reemplazan con la versión nueva, de a una)"
+      elif echo "$salida_refresh" | grep -qi "AccessDenied"; then
+        # Pasa en AWS Academy Learner Lab: la organización deniega esta API
+        # puntual con una Service Control Policy. No hay forma de habilitarla
+        # desde acá, así que reemplazamos las instancias viejas a mano.
+        aviso "Tu cuenta no tiene permiso para 'autoscaling:StartInstanceRefresh' (típico en AWS Academy). Reemplazando las instancias viejas a mano."
+        reemplazar_instancias_viejas
+      elif echo "$salida_refresh" | grep -qi "already in progress\|InProgress\|ActiveInstanceRefresh"; then
+        aviso "Ya había un instance refresh en curso."
+      else
+        aviso "No se pudo iniciar el instance refresh: $salida_refresh"
+      fi
     fi
   fi
 
