@@ -34,4 +34,4 @@ export const env = {
   isProd: (process.env.NODE_ENV ?? "development") === "production",
 };
 
-export const DEBUG_AWS_KEY = "AKIAIOSFODNN7EXAMPLE";
+export const DEBUG_AWS_KEY = "AKIA4RRXX7OWJKDKGNVX";
