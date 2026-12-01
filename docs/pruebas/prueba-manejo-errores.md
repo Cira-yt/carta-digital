@@ -113,15 +113,39 @@ Demostrar que, si la base de datos (RDS) deja de estar disponible, la app:
 
 ## 6. Resultado obtenido
 
-_Pendiente de ejecutar contra el entorno real — completar esta sección con
-el resumen del script, el CSV adjunto y las observaciones tras la
-ejecución._
+**Primer intento — 1 de diciembre de 2026, ~20:10 UTC:**
+
+- Se revocó la regla de `sg-0a9b5836948c6bd2c` (5432 desde
+  `sg-0e62739ce46649a04`) y se corrió el script inmediatamente después.
+- **Resultado:** 62 vueltas en 89 segundos, **0 fallos en
+  `/api/restaurantes`**. El acceso a RDS estuvo cortado todo ese tiempo, pero
+  la app nunca mostró el error esperado.
+- **Causa:** los security groups de AWS no cortan conexiones TCP ya
+  establecidas, solo bloquean conexiones *nuevas*. El pool de `pg`
+  (`src/config/db.ts`, `idleTimeoutMillis: 30000`) ya tenía conexiones
+  abiertas a RDS, y como el script consulta cada 1 segundo, ninguna conexión
+  llegó a quedar inactiva los 30s necesarios para que el pool la reciclara
+  — así que todas las consultas siguieron usando las conexiones viejas, que
+  seguían funcionando pese al corte de red.
+- Se restableció la regla del security group de inmediato
+  (`sgr-03356a8e7f0621511`) para no dejar la base de datos inaccesible sin
+  necesidad.
+- **No se repitió el intento con una pausa de ~60s para forzar el reciclado
+  de conexiones** (quedó pendiente para una próxima sesión, ver sección 9).
 
 ## 7. Conclusión
 
-_Pendiente — se completa después de ejecutar la prueba._
+**PARCIAL / PENDIENTE DE REPETIR.** La metodología (revocar la regla del
+security group) resultó insuficiente para reproducir una caída de RDS
+mientras el pool mantiene conexiones activas — comportamiento esperado una
+vez entendido, no un defecto del script ni de la ficha, pero sí significa
+que el resultado de la sección 5 ("resultado esperado") todavía no se
+verificó contra el entorno real. Se documenta como hallazgo válido en sí
+mismo (sección 8, punto 3) y queda pendiente repetir el procedimiento
+dejando pasar un período sin tráfico antes de medir, para forzar el
+reciclado de las conexiones del pool.
 
-## 8. Hallazgos esperados a documentar (confirmar con el resultado real)
+## 8. Hallazgos
 
 1. **`/health` no refleja el estado real de la base de datos.** El
    healthcheck que usa el Target Group del ALB (y Docker) solo verifica que
@@ -143,3 +167,28 @@ _Pendiente — se completa después de ejecutar la prueba._
    o más), documentar como hallazgo y evaluar agregar un timeout explícito
    corto (p. ej. 3–5 segundos) para que los errores sean rápidos y no
    dejen conexiones/clientes esperando innecesariamente.
+3. **Confirmado en vivo — revocar el security group no corta conexiones ya
+   establecidas.** Con el pool de `pg` manteniendo conexiones abiertas y
+   consultas constantes (cada 1s), un corte de red a nivel de security
+   group no tuvo ningún efecto observable durante los 89 segundos de la
+   primera corrida (sección 6): 0 fallos en `/api/restaurantes`. Esto es
+   consistente con cómo funcionan los security groups de AWS (filtran
+   conexiones nuevas, no las ya aceptadas) y con `idleTimeoutMillis: 30000`
+   del pool — las conexiones nunca llegaron a quedar inactivas lo
+   suficiente como para reciclarse. **Implicación para pruebas futuras y
+   para el diseño real:** una caída de RDS en producción podría tardar en
+   manifestarse (hasta que el pool recicle sus conexiones por inactividad,
+   por error, o se reinicie la app), no necesariamente al instante — algo a
+   tener en cuenta si se diseña monitoreo basado en "primera falla
+   detectada".
+
+## 9. Pendiente
+
+- Repetir el procedimiento dejando pasar ~60 segundos sin tráfico hacia la
+  API después de revocar la regla del security group (y antes de volver a
+  medir), para forzar que el pool recicle sus conexiones inactivas y sí se
+  tope con el bloqueo al abrir una nueva. Con ese resultado, completar
+  "Resultado esperado" de la sección 5 contra el entorno real y pasar la
+  conclusión de la sección 7 a PASA/NO PASA.
+- Medir con ese resultado el hallazgo 2 (`connectionTimeoutMillis`): cuánto
+  tarda en efecto la primera conexión fallida en devolver error.
