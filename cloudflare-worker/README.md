@@ -61,7 +61,10 @@ Si preferís no usar el script (o estás con dominio propio en vez de `*.workers
   (1,000/día) — de sobra para una demo de clase, pero no para tráfico
   real alto. En producción real se usaría el WAF nativo de Cloudflare
   (requiere tener el dominio como "zona" en Cloudflare) en vez de este
-  WAF hecho a mano en el Worker.
+  WAF hecho a mano en el Worker. Si se agota la cuota, el rate limiting
+  simplemente se desactiva hasta que se repone (`isRateLimited` falla
+  abierto si KV no responde): el sitio sigue funcionando, solo que sin
+  ese límite por IP mientras dure.
 - La conexión Worker → origen va por HTTP plano (`<IP-PUBLICA-EJEMPLO>` no tiene
   TLS propio). El tramo cliente → Worker sí es HTTPS (Cloudflare lo da
   gratis en `workers.dev`). Es el mismo modelo que "SSL flexible" de
