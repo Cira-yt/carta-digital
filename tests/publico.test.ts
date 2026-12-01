@@ -30,9 +30,10 @@ describe("API pública (carta)", () => {
     expect(res.body.ok).toBe(false);
   });
 
-  it("GET /health responde ok (usado por el healthcheck de Docker)", async () => {
+  it("GET /health responde ok (usado por el healthcheck de Docker) e incluye el commit desplegado", async () => {
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true });
+    expect(res.body.ok).toBe(true);
+    expect(typeof res.body.commit).toBe("string");
   });
 });

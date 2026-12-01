@@ -1,20 +1,23 @@
-# Jenkins — verificador de Pull Requests
+# Jenkins — verificador de Pull Requests y despliegue al ambiente de pruebas
 
-<!-- Nota de prueba (PR de verificación): este comentario no cambia nada del
-     comportamiento del pipeline. Sirve para generar un commit real y abrir
-     un nuevo PR de prueba, dejando correr esta vez OWASP Dependency-Check
-     sin abortarlo, para confirmar que el correo llega con el reporte HTML
-     adjunto. Se puede borrar este comentario cuando se cierre ese PR. -->
-
-Jenkins acá **no despliega nada**. Es un segundo par de ojos automático: cada
-vez que alguien abre o actualiza un Pull Request hacia `main`, Jenkins
-compila, corre las pruebas y busca secretos filtrados o dependencias
-vulnerables. El resultado aparece como un check en el propio Pull Request.
+En los Pull Requests, Jenkins es un segundo par de ojos automático: cada vez
+que alguien abre o actualiza un PR hacia `main`, Jenkins compila, corre las
+pruebas y busca secretos filtrados o dependencias vulnerables. El resultado
+aparece como un check en el propio Pull Request, y **ahí Jenkins sigue sin
+desplegar nada**.
 
 La decisión de mergear sigue siendo de un humano: GitHub exige además **al
 menos 1 aprobación** antes de habilitar el botón de "Merge" (ver
 "Branch protection" más abajo). Jenkins no aprueba ni decide nada por su
 cuenta — solo valida y avisa, por el check en GitHub y por email.
+
+Recién **después de un merge a `main`**, y solo si todas las etapas de
+seguridad pasaron, Jenkins hace algo que en los PRs no hace: invoca
+`scripts/deploy/desplegar.sh ci-deploy` para publicar esa versión en el
+ambiente de pruebas de AWS (ver sección 6 más abajo). Un control de
+seguridad que falle (tests, gitleaks, npm audit, Semgrep) bloquea esto
+automáticamente, porque en un Pipeline declarativo las etapas siguientes no
+corren si una etapa anterior falló — no hace falta lógica extra para eso.
 
 ## Por qué así (y no como en la entrega anterior)
 
@@ -22,8 +25,12 @@ El repo tenía un `Jenkinsfile` de una entrega previa que, al final del
 pipeline, se conectaba por SSH a un servidor fijo y desplegaba ahí. Eso ya
 no aplica: desde que migramos a AWS con Auto Scaling + Load Balancer + RDS
 (ver `docs/despliegue-automatico.md`), no hay un servidor único al que
-conectarse — las instancias de la app son efímeras y se crean/destruyen
-solas. El `Jenkinsfile` actual reemplaza por completo ese enfoque.
+conectarse por SSH — las instancias de la app son efímeras y se
+crean/destruyen solas. Por eso el despliegue actual no es "conectarse y
+copiar archivos": es invocar el mismo script versionado en Git
+(`desplegar.sh`) que ya se usa a mano, pasándole la versión exacta a
+publicar — el script arma una nueva versión del Launch Template y deja que
+el Auto Scaling Group reemplace las instancias solo.
 
 ## 1. Desplegar la instancia de Jenkins
 
@@ -218,8 +225,93 @@ Ver el `Jenkinsfile` en la raíz del repo. Resumen:
    log completo (y el reporte de Dependency-Check adjunto en HTML) — tanto
    si el build es de un PR (antes del merge) como si es de `main` (justo
    después de que alguien mergeó).
+9. **Solo en builds de `main`** (nunca en un PR): despliega el commit que
+   se acaba de mergear al ambiente de pruebas con
+   `desplegar.sh ci-deploy pruebas "$GIT_COMMIT"`. El script espera a que
+   haya instancias sanas en el Load Balancer y además confirma, pegándole a
+   `/health` por la URL pública, que la versión que quedó respondiendo es
+   exactamente ese commit (no una instancia vieja que todavía no terminó de
+   reemplazarse). Si el despliegue o esa verificación fallan, el script
+   termina con código de error y el build de `main` queda en rojo. Ver
+   sección 6 para la configuración que esto necesita en Jenkins.
 
 Si cualquiera de los pasos 2-6 falla, el pipeline termina en rojo, el check
 del PR queda en rojo, y GitHub bloquea el botón de "Merge" aunque ya haya
 una aprobación (el paso 7, Dependency-Check, es informativo y no bloquea
-por sí solo — ver más arriba).
+por sí solo — ver más arriba). Si falla cualquiera de esos pasos en un
+build de `main` (post-merge), el paso 9 directamente no llega a correr:
+no hace falta que nadie lo bloquee a mano.
+
+## 6. Configurar el despliegue al ambiente de pruebas
+
+Esto es configuración que hay que dejar lista **una sola vez** en la
+instancia de Jenkins (no en el repo) para que el paso 9 funcione.
+
+### 6.1 Actualizar la imagen de Jenkins (agrega `aws` y `jq`)
+
+El contenedor de Jenkins ya tenía `docker` instalado (para los pipelines que
+levantan contenedores); ahora además necesita `aws-cli` y `jq`, porque
+`desplegar.sh` los usa directo. Si la instancia de Jenkins ya estaba
+desplegada antes de este cambio, hay que instalarlos en el contenedor que
+ya está corriendo (no hace falta recrear la instancia):
+
+```bash
+docker exec -u root jenkins bash -c "apt-get update && apt-get install -y --no-install-recommends awscli jq && rm -rf /var/lib/apt/lists/*"
+docker exec jenkins bash -c "aws --version && jq --version"
+```
+
+Si en algún momento se recrea la instancia de Jenkins desde cero con
+`scripts/jenkins/desplegar-jenkins.sh`, ya no hace falta este paso: el
+`Dockerfile` que genera ese script ya incluye `awscli` y `jq`.
+
+### 6.2 Dejar `deploy.env` en la instancia de Jenkins
+
+`desplegar.sh` necesita el mismo `deploy.env` que ya usás a mano (tiene las
+contraseñas de RDS, `SESSION_SECRET`, etc. — por eso nunca va al repo). Pero
+el workspace de un build de Jenkins se vuelve a clonar en cada corrida, así
+que no es un lugar persistente: hay que dejarlo en una ruta fija dentro de
+`/var/jenkins_home` (esa carpeta sí persiste — es la misma que ya se usa
+para la configuración y los plugins de Jenkins).
+
+Conectado a la instancia de Jenkins (o copiando el archivo con `scp` si
+tenés acceso SSH — `KEY_NAME` en `scripts/jenkins/jenkins.env`):
+
+```bash
+docker cp deploy.env jenkins:/var/jenkins_home/deploy.env
+docker exec jenkins chmod 600 /var/jenkins_home/deploy.env
+```
+
+El `Jenkinsfile` ya apunta ahí (`CONFIG = '/var/jenkins_home/deploy.env'`
+en la etapa de despliegue), así que no hay que tocar nada más.
+
+### 6.3 Credenciales de AWS para Jenkins
+
+El pipeline espera 3 "credentials" de tipo **Secret text** en Jenkins
+(Manage Jenkins → Credentials → System → Global credentials → Add
+Credentials), con estos IDs exactos:
+
+| Credential ID | Valor |
+|---|---|
+| `aws-access-key-id` | Access Key ID |
+| `aws-secret-access-key` | Secret Access Key |
+| `aws-session-token` | Session Token |
+
+**Importante sobre AWS Academy Learner Lab**: a diferencia de una cuenta de
+AWS normal, en el Lab normalmente no se pueden crear usuarios IAM nuevos
+(`iam:CreateUser` suele estar bloqueado) — solo existe el rol temporal que
+ya usás vos mismo para correr `desplegar.sh` a mano (`voclabs`, con Access
+Key + Secret + **Session Token**). La forma más simple y realista acá es
+usar esas mismas 3 credenciales temporales en Jenkins (`aws configure` te
+las muestra, o AWS Details → "AWS CLI" en el panel del Lab). La
+contrapartida: son temporales y vencen cuando termina la sesión del Lab (lo
+mismo que ya hace que la instancia de Jenkins se detenga sola), así que **hay
+que volver a pegarlas en Jenkins cada vez que reiniciás el Lab**, igual que
+ya hacés `aws configure` de nuevo en CloudShell.
+
+Si tu Lab sí permite crear un usuario IAM propio para Jenkins (vale la pena
+probar: no todos los Labs de Academy son igual de restrictivos), es
+preferible — no vence, y se le puede dar permisos acotados a lo que
+`desplegar.sh` realmente usa (EC2, Auto Scaling, ELBv2, RDS *describe*,
+S3). En ese caso el `aws-session-token` queda vacío (el credential tiene
+que existir igual, aunque sea con valor vacío, porque el `Jenkinsfile` lo
+pide siempre).

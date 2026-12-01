@@ -27,7 +27,16 @@
 #                nadie se salte el Worker pegándole directo al ALB.
 #   base-datos   crea la instancia RDS PostgreSQL
 #   app          Target Group + Load Balancer + Launch Template + Auto Scaling
-#                (incluye crear el bucket S3 de fotos si todavía no existe)
+#                (incluye crear el bucket S3 de fotos si todavía no existe).
+#                Siempre despliega la punta de GITHUB_BRANCH.
+#   ci-deploy <ambiente> <version>
+#                Pensado para que lo invoque Jenkins (no a mano): despliega
+#                exactamente la <version> indicada (rama, tag o commit) en el
+#                <ambiente> dado (ver AMBIENTES_VALIDOS en deploy.env), y
+#                además de esperar instancias sanas en el ALB, confirma por
+#                /health que la versión publicada es la pedida. Termina con
+#                código de error (exit 1) si el despliegue o la verificación
+#                fallan — a diferencia de "app", que es para uso manual.
 #   fotos        crea (si hace falta) el bucket S3 de fotos de platos/
 #                restaurantes y le aplica la política de lectura pública.
 #                Lo corre "app" solo, así que normalmente no hace falta
@@ -87,6 +96,15 @@ cargar_config() {
   DB_USER="${DB_USER:-carta_app}"
   SESSION_SECURE_COOKIE="${SESSION_SECURE_COOKIE:-false}"
   GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+  # Commit/tag/rama puntual a desplegar (la usa "ci-deploy"; "app" a mano
+  # sigue clonando la punta de GITHUB_BRANCH como siempre si se deja vacía).
+  VERSION="${VERSION:-}"
+  # Ambientes que acepta "ci-deploy" (separados por espacio). Por ahora la
+  # infraestructura de este proyecto es una sola (AWS Academy Learner Lab:
+  # un solo juego de RDS/ALB/ASG), así que el único ambiente real es
+  # "pruebas" — pero queda declarado acá, no hardcodeado, para poder sumar
+  # más adelante sin tocar el script.
+  AMBIENTES_VALIDOS="${AMBIENTES_VALIDOS:-pruebas}"
 
   # Bucket S3 donde se guardan las fotos de platos/restaurantes subidas desde
   # el panel de admin (ver src/middlewares/upload.ts). Si no se define, se
@@ -499,7 +517,7 @@ generar_user_data() { # archivo destino
     echo 'set -euo pipefail'
     echo 'exec > >(tee -a /var/log/carta-digital-userdata.log) 2>&1'
     echo '# --- valores inyectados por scripts/deploy/desplegar.sh ---'
-    for v in GITHUB_REPO GITHUB_BRANCH GITHUB_TOKEN DB_HOST DB_NAME DB_USER DB_PASSWORD \
+    for v in GITHUB_REPO GITHUB_BRANCH GITHUB_TOKEN VERSION DB_HOST DB_NAME DB_USER DB_PASSWORD \
              RDS_MASTER_USER RDS_MASTER_PASSWORD SESSION_SECRET SESSION_SECURE_COOKIE \
              ADMIN_SEED_PASSWORD CLIENTE_SEED_PASSWORD S3_FOTOS_BUCKET AWS_REGION; do
       printf '%s=%q\n' "$v" "${!v}"
@@ -521,7 +539,7 @@ curl -fsSL "https://github.com/docker/compose/releases/download/v2.29.7/docker-c
   -o /usr/local/lib/docker/cli-plugins/docker-compose
 chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
-echo "== [3/5] Código (rama $GITHUB_BRANCH) =="
+echo "== [3/5] Código (${VERSION:+version puntual $VERSION}${VERSION:-rama $GITHUB_BRANCH}) =="
 rm -rf /opt/carta-digital
 if [ -n "$GITHUB_TOKEN" ]; then
   # Repo privado: el token (solo lectura) se usa para clonar y se borra del remoto después.
@@ -532,6 +550,15 @@ else
   git clone --depth 1 --branch "$GITHUB_BRANCH" "$GITHUB_REPO" /opt/carta-digital
 fi
 cd /opt/carta-digital
+if [ -n "$VERSION" ]; then
+  # VERSION puede ser una rama, un tag o un commit puntual (lo resuelve
+  # "ci-deploy" antes de llegar acá): se trae aparte del clone de arriba,
+  # sin traer todo el historial, y se deja el work tree parado justo ahí.
+  git fetch --depth 1 origin "$VERSION"
+  git checkout --quiet --detach FETCH_HEAD
+fi
+GIT_COMMIT_DESPLEGADO="$(git rev-parse HEAD)"
+echo "Commit desplegado: $GIT_COMMIT_DESPLEGADO"
 
 echo "== [4/5] Base de datos en RDS (crea rol/base y carga init.sql solo si está vacía) =="
 psql_rds() { # contraseña, resto de argumentos de psql
@@ -560,6 +587,7 @@ SESSION_SECRET=$SESSION_SECRET
 SESSION_SECURE_COOKIE=$SESSION_SECURE_COOKIE
 S3_FOTOS_BUCKET=$S3_FOTOS_BUCKET
 AWS_REGION=$AWS_REGION
+GIT_COMMIT=$GIT_COMMIT_DESPLEGADO
 ENVEOF
 chmod 600 .env.prod
 # docker compose valida el archivo completo: .env.dev/.env.qa solo tienen que existir.
@@ -701,8 +729,72 @@ JSON
       aviso "Todavía no configuraste Cloudflare (DOMINIO o CF_SUBDOMAIN en deploy.env): corré 'desplegar.sh cloudflare' para tener una URL pública."
     fi
   else
-    aviso "Todavía no hay instancias sanas. Revisá el log de arranque en una instancia:"
-    aviso "  sudo tail -f /var/log/carta-digital-userdata.log   (o 'desplegar.sh estado' en unos minutos)"
+    # Antes esto solo avisaba y el script terminaba con código 0 (éxito),
+    # aunque el despliegue en realidad no haya quedado sano. Eso rompía
+    # cualquier automatización (Jenkins) que dependiera del código de salida
+    # para saber si el despliegue falló, así que ahora es un error real.
+    error "Todavía no hay instancias sanas después de esperar. Revisá el log de arranque en una instancia:
+    sudo tail -f /var/log/carta-digital-userdata.log   (o 'desplegar.sh estado' en unos minutos)"
+  fi
+}
+
+# =============================================================================
+# CI/CD — despliegue invocado por Jenkins tras un merge a main.
+#
+# A diferencia de "app" (pensado para correrlo a mano, siempre sobre la
+# punta de GITHUB_BRANCH), este subcomando recibe el AMBIENTE y la VERSION
+# (rama, tag o commit) como argumentos explícitos, como pide la evaluación:
+# despliega exactamente esa versión, y además de esperar a que el Load
+# Balancer vea instancias sanas, confirma — pegándole a /health por la URL
+# pública — que la versión que quedó respondiendo es la que se pidió, no
+# otra (ej. una instancia vieja que no terminó de reemplazarse).
+#
+# Uso:  desplegar.sh ci-deploy <ambiente> <version>
+# Ambientes aceptados: $AMBIENTES_VALIDOS (ver deploy.env).
+# =============================================================================
+cmd_ci_deploy() {
+  local ambiente="${1:-}" version="${2:-}"
+  [ -n "$ambiente" ] && [ -n "$version" ] || \
+    error "Uso: desplegar.sh ci-deploy <ambiente> <version>   (version: rama, tag o commit)"
+
+  local amb valido=0
+  for amb in $AMBIENTES_VALIDOS; do [ "$amb" = "$ambiente" ] && valido=1; done
+  [ "$valido" -eq 1 ] || error "Ambiente '$ambiente' no reconocido (válidos: $AMBIENTES_VALIDOS)."
+
+  command -v jq >/dev/null || error "Falta 'jq': lo necesito para leer la respuesta de /health y confirmar la versión publicada."
+
+  paso "Resolviendo '$version' en $GITHUB_REPO (ambiente: $ambiente)"
+  local url_git="$GITHUB_REPO"
+  [ -z "${GITHUB_TOKEN:-}" ] || url_git="https://x-access-token:${GITHUB_TOKEN}@${GITHUB_REPO#https://}"
+  local commit_esperado
+  commit_esperado=$(git ls-remote "$url_git" "$version" 2>/dev/null | cut -f1 | head -n1)
+  # Si no matcheó ninguna rama/tag con ese nombre, asumimos que "version" ya
+  # es un commit puntual (SHA completo o corto) y lo usamos tal cual.
+  [ -n "$commit_esperado" ] || commit_esperado="$version"
+  ok "Versión a desplegar: $version (commit $commit_esperado)"
+
+  VERSION="$version"
+  cmd_app
+
+  paso "Verificando que la versión publicada sea $commit_esperado"
+  local url; url=$(url_publica)
+  [ -n "$url" ] || error "No hay URL pública configurada (DOMINIO o CF_SUBDOMAIN en $CONFIG): no se puede confirmar la versión desde afuera."
+
+  local intento publicado="" coincide=0
+  for intento in $(seq 1 15); do
+    publicado=$(curl -fsS --max-time 10 "$url/health" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
+    # Acepta SHA completo o corto en cualquiera de los dos lados.
+    if [ -n "$publicado" ] && [[ "$commit_esperado" == "$publicado"* || "$publicado" == "$commit_esperado"* ]]; then
+      coincide=1
+      break
+    fi
+    printf '.'; sleep 10
+  done
+  echo
+  if [ "$coincide" -eq 1 ]; then
+    ok "Versión publicada confirmada en $url: $publicado"
+  else
+    error "La versión publicada en $url (${publicado:-sin respuesta}) no coincide con la esperada ($commit_esperado). Revisá /var/log/carta-digital-userdata.log en la instancia."
   fi
 }
 
@@ -967,6 +1059,7 @@ main() {
     red)        cmd_red ;;
     base-datos) cmd_base_datos ;;
     app)        cmd_app ;;
+    ci-deploy)  cmd_ci_deploy "${2:-}" "${3:-}" ;;
     fotos)      cmd_bucket_fotos ;;
     cloudflare) cmd_cloudflare ;;
     estado)     cmd_estado ;;
