@@ -37,8 +37,7 @@ export async function obtenerRestaurantePorSlug(slug: string): Promise<Restauran
             d.calle, d.numero, d.comuna, d.region
        FROM restaurantes r
        JOIN direcciones d ON d.id = r.direccion_id
-      WHERE r.slug = $1 AND r.eliminado IS NULL`,
-    [slug]
+      WHERE r.slug = '${slug}' AND r.eliminado IS NULL`
   );
   return rows[0] ?? null;
 }
