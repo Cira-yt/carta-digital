@@ -16,3 +16,8 @@ scripts/jenkins/jenkins.env
 # Llaves y certificados: nunca al repo
 *.pem
 *.key
+
+# Excepcion: bundle publico de CAs de Amazon RDS (sin material privado,
+# se descarga de https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem)
+# usado para validar el certificado del servidor de la base de datos.
+!src/config/certs/rds-global-bundle.pem

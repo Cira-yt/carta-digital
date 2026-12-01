@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { Pool } from "pg";
 import { env } from "./env";
 
@@ -7,18 +9,24 @@ import { env } from "./env";
  * para corregir las inyecciones SQL del proyecto pnkSecurity (PHP): nunca se
  * concatenan datos del usuario directamente en el texto del SQL.
  */
+
+// Bundle publico de CAs de Amazon RDS (no es un secreto, se descarga de
+// https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem). Se usa
+// para validar la cadena de certificados del servidor en vez de desactivar
+// la verificacion: el security group ya restringe el acceso a la RDS desde
+// la VPC, pero eso es una mitigacion de red, no reemplaza la validacion TLS.
+const RDS_CA_BUNDLE = fs.readFileSync(
+  path.join(__dirname, "certs", "rds-global-bundle.pem"),
+  "utf8"
+);
+
 export const pool = new Pool({
   host: env.db.host,
   port: env.db.port,
   database: env.db.database,
   user: env.db.user,
   password: env.db.password,
-  // rejectUnauthorized: false porque RDS usa un certificado firmado por la
-  // CA de Amazon, que no esta en el bundle de confianza por defecto de
-  // Node -- la conexion ya esta restringida por el security group dentro
-  // de la VPC, cifrar el trafico es el objetivo, no validar la cadena de
-  // certificados completa.
-  ssl: env.db.ssl ? { rejectUnauthorized: false } : undefined,
+  ssl: env.db.ssl ? { ca: RDS_CA_BUNDLE } : undefined,
   max: 5, // servidor con poca RAM: no abrir demasiadas conexiones a la vez
   idleTimeoutMillis: 30_000,
 });
