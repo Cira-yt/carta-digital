@@ -744,10 +744,18 @@ JSON
       --min-size "$ASG_MIN" --max-size "$ASG_MAX" --desired-capacity "$ASG_DESIRED"
     if [ "${LT_ACTUALIZADO:-0}" = 1 ]; then
       # Redeploy sin cortar el servicio: reemplaza las instancias de a una.
-      local salida_refresh
+      #
+      # OJO: con "set -e" activo, "var=$(comando)" como sentencia suelta corta
+      # TODO el script apenas "comando" falla (el error nunca llega a este
+      # if de acá abajo). Por eso des-activamos "-e" solo para esta línea y
+      # guardamos el código de salida aparte, antes de reactivarla.
+      local salida_refresh codigo_refresh
+      set +e
       salida_refresh=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NAME" \
         --preferences '{"MinHealthyPercentage":50,"InstanceWarmup":600}' 2>&1)
-      if [ $? -eq 0 ]; then
+      codigo_refresh=$?
+      set -e
+      if [ "$codigo_refresh" -eq 0 ]; then
         ok "Instance refresh iniciado (las instancias se reemplazan con la versión nueva, de a una)"
       elif echo "$salida_refresh" | grep -qi "AccessDenied"; then
         # Pasa en AWS Academy Learner Lab: la organización deniega esta API
