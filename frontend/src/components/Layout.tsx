@@ -13,7 +13,7 @@ export function Layout(): JSX.Element {
           <span className="pie-publico__marca">
             <i className="ti-receipt" /> Carta Digital
           </span>
-          <span className="pie-publico__nota">© {new Date().getFullYear()} — Menús digitales, pedidos desde la mesa.</span>
+          <span className="PEEEENKAAA">© {new Date().getFullYear()} — Menús digitales, pedidos desde la mesa.</span>
         </div>
       </footer>
     </>
