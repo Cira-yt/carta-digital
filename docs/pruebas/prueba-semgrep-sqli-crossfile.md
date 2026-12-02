@@ -78,26 +78,37 @@ La explotación en vivo contra `sqli-no-sano-v2` (sección 6) confirma además
 que la vulnerabilidad es real y explotable, no solo un hallazgo teórico de
 Semgrep.
 
-## 6. Explotación en vivo (evidencia adicional)
+## 6. Explotación en vivo (evidencia real)
 
-Con `sqli-no-sano-v2` desplegado, `scripts/pruebas/prueba-sqli-slug.sh`
-contra `GET /api/restaurantes/:slug` demuestra, en este orden:
+Se corrió el código de `sqli-no-sano-v2` (PR #60, commit `581b3eb`) en un
+ambiente Docker/Postgres local aislado (sin tocar AWS ni datos reales),
+cargado con los mismos datos de `db/init.sql`, y se ejecutó
+`scripts/pruebas/prueba-sqli-slug.sh` contra `GET /api/restaurantes/:slug`:
 
-1. Petición con slug válido → carta normal (línea base).
-2. `x' OR '1'='1' -- x` → bypass del `WHERE`, devuelve una carta aunque el
-   slug no exista (confirma el punto de inyección).
-3. Payload `UNION SELECT` reutilizando las 10 columnas de la consulta
-   original → filtra filas de la tabla `usuarios` (incluido el hash bcrypt
-   de la contraseña) dentro de los campos del JSON de respuesta.
+1. **Línea base** (`slug=africarestobar`) → HTTP 200, carta normal de
+   "Afríca Restobar".
+2. **Bypass de tautología** (`x' OR '1'='1' -- x`) → **HTTP 200**, devuelve
+   la carta del restaurante id 1 aunque el slug no existe: el `WHERE`
+   quedó siempre verdadero. Confirma el punto de inyección.
+3. **`UNION SELECT` contra `usuarios`** → **HTTP 200**, y el campo
+   `"slug"` de la respuesta JSON contiene
+   `$2a$12$gGLgS6Nd0Pkxm6KvftDKBuwh3rQDsdMjDPHsy3DQUfwXLYS.tFFj6` — el
+   **hash bcrypt real de la contraseña** del usuario `alondra@gmail.com`
+   (rol `cliente`), filtrado desde la tabla `usuarios` a través del
+   `UNION`. El campo `"nombre"` muestra el correo (`alondra@gmail.com`) y
+   `"fono"` el rol (`cliente`), en las posiciones de columna reutilizadas
+   del `SELECT` original.
 
-(Resultado de la corrida real: pendiente de adjuntar — ejecutar el script
-contra el entorno con `sqli-no-sano-v2` y guardar el contenido de
-`evidencia-sqli-*/` generado.)
+Esto confirma, con datos reales (no solo con la regla de Semgrep
+construida para el diagnóstico), que la vulnerabilidad es explotable de
+punta a punta: desde el parámetro de ruta sin sanitizar hasta la
+exfiltración de credenciales con hash.
 
 ## 7. Pendiente
 
-- Adjuntar la salida real del script de explotación (paso 6) como evidencia
-  final de la ficha.
+- Nada pendiente en esta ficha: tanto el diagnóstico del punto ciego de
+  Semgrep (sección 3-5) como la explotación en vivo (sección 6) quedaron
+  confirmados con evidencia real.
 - Evaluar si vale la pena, para una futura fase del proyecto, sumar una
   regla local de Semgrep **no basada en taint** (puramente sintáctica: "toda
   concatenación de string pasada a `.query(...)`") como red de seguridad

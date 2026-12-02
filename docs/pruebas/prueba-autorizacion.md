@@ -39,17 +39,24 @@ El script prueba `GET /admin/restaurantes` en tres escenarios con la misma petic
 
 ## 6. Resultado obtenido
 
-_Pendiente — completar después de correr el script contra el ambiente desplegado, con los códigos HTTP reales de cada caso._
+Ejecutado contra el ambiente real (`https://carta-v2-proxy.carlos0tapi.workers.dev`), 2026-12-02:
+
+| Caso | HTTP |
+|---|---|
+| 1 — sin sesión | 403 |
+| 2 — rol cliente (`alondra@gmail.com`) | 403 |
+| 3 — rol admin (`admin@gmail.com`, control positivo) | 200 |
+
+Como evidencia complementaria, el mismo control ya está cubierto por pruebas automatizadas en `tests/auth.test.ts` ("acceder a /admin sin sesión devuelve 403", "un usuario autenticado pero sin rol admin no puede entrar a /admin"), verificadas en verde en el build del PR #65.
 
 ## 7. Conclusión
 
-_Pendiente — PASA / NO PASA._
+**PASA.** Los 3 casos dieron exactamente el resultado esperado — sin escalamiento de privilegios.
 
 ## 8. Hallazgos
 
-_Pendiente — anotar si el caso 2 (rol cliente) devolvió HTTP 200 (escalamiento de privilegios)._
+Ninguno.
 
 ## 9. Pendiente
 
-- Ejecutar el script contra el ambiente real y completar las secciones 6-8.
-- Adjuntar los `.html` de evidencia como anexo del informe.
+Ninguno — ficha cerrada con evidencia real.

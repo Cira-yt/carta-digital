@@ -36,17 +36,22 @@ Los 3 casos deben dar HTTP 401 con `{"ok":false,"error":"credenciales_invalidas"
 
 ## 6. Resultado obtenido
 
-_Pendiente — completar después de correr el script contra el ambiente desplegado._
+Ejecutado contra el ambiente real (`https://carta-v2-proxy.carlos0tapi.workers.dev`), 2026-12-02:
+
+| Caso | HTTP | Respuesta |
+|---|---|---|
+| 01-control-sin-apostrofo (`no-existe@test.local`) | 401 | `{"ok":false,"error":"credenciales_invalidas"}` |
+| 02-email-con-apostrofo (`o'higgins@test.local`) | 401 | `{"ok":false,"error":"credenciales_invalidas"}` |
+| 03-email-doble-apostrofo (`o''brien@test.local`) | 401 | `{"ok":false,"error":"credenciales_invalidas"}` |
 
 ## 7. Conclusión
 
-_Pendiente — PASA / NO PASA._
+**PASA.** Los 3 casos dieron exactamente el mismo resultado (401, sin diferencia de comportamiento ni demora), confirmando que `buscarPorEmail()` (`WHERE email = $1`) maneja el apóstrofo de forma segura por estar parametrizada.
 
 ## 8. Hallazgos
 
-_Pendiente — anotar si algún caso con apóstrofo se comportó distinto al caso de control (señal de que la consulta no está realmente parametrizada en todos los caminos)._
+Ninguno. Ningún caso devolvió HTTP 500 ni expuso un mensaje de error de PostgreSQL.
 
 ## 9. Pendiente
 
-- Ejecutar el script contra el ambiente real y completar las secciones 6-8.
-- Adjuntar la carpeta de evidencia como anexo del informe.
+Ninguno — ficha cerrada con evidencia real.
