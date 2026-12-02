@@ -40,17 +40,26 @@ El script ejecuta, en orden y con el mismo archivo de cookies: GET al panel sin 
 
 ## 6. Resultado obtenido
 
-_Pendiente — completar con los códigos HTTP reales de cada paso y si el id de sesión efectivamente cambió tras el login._
+Ejecutado contra el ambiente real (`https://carta-v2-proxy.carlos0tapi.workers.dev`), 2026-12-02:
+
+| Paso | HTTP | Detalle |
+|---|---|---|
+| 1 — sin login | 403 | — |
+| 2 — login | 200 | `{"ok":true,"nombre":"Administrador","rol":"admin",...}`; el valor de la cookie `cartaSid` cambió respecto al que tenía antes del login |
+| 3 — con login | 200 | — |
+| 4 — logout | 200 | `{"ok":true}` |
+| 5 — tras logout, misma cookie | 403 | — |
+
+Como evidencia complementaria, el mismo flujo de login/logout ya está cubierto por pruebas automatizadas en `tests/auth.test.ts` ("logout destruye la sesión (ya no se puede entrar a /admin después)"), verificadas en verde en el build del PR #65.
 
 ## 7. Conclusión
 
-_Pendiente — PASA / NO PASA._
+**PASA.** Los 5 pasos dieron exactamente lo esperado: la sesión se regenera al loguearse (mitigación de session fixation) y se invalida de verdad en el servidor al cerrar sesión — la misma cookie deja de servir.
 
 ## 8. Hallazgos
 
-_Pendiente — anotar si el paso 5 dio HTTP 200 (sesión no invalidada) o si el id de sesión no cambió en el paso 2 (posible session fixation)._
+Ninguno.
 
 ## 9. Pendiente
 
-- Ejecutar el script contra el ambiente real y completar las secciones 6-8.
-- Adjuntar la carpeta de evidencia como anexo del informe.
+Ninguno — ficha cerrada con evidencia real.

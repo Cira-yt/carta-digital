@@ -37,17 +37,28 @@ El script envía 9 solicitudes `POST /api/carrito/agregar`: una con un id válid
 
 ## 6. Resultado obtenido
 
-_Pendiente — completar después de correr el script contra el ambiente desplegado, pegando los códigos HTTP y respuestas reales de cada archivo `*.json` generado en la carpeta de evidencia._
+Ejecutado contra el ambiente real (`https://carta-v2-proxy.carlos0tapi.workers.dev`), 2026-12-02:
+
+| Caso | HTTP | Respuesta |
+|---|---|---|
+| 01-control-id-valido | 200 | `{"ok":true,"posicion":1}` |
+| 02-id-negativo | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 03-id-cero | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 04-id-no-numerico | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 05-id-string-numerico (`"5; DROP TABLE items;"`) | **403** | Bloqueado por el WAF de Cloudflare ("patrón sospechoso detectado") — ni siquiera llegó a `idValido()` |
+| 06-id-flotante | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 07-id-vacio | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 08-id-ausente | 400 | `{"ok":false,"error":"id_invalido"}` |
+| 09-id-arreglo | 400 | `{"ok":false,"error":"id_invalido"}` |
 
 ## 7. Conclusión
 
-_Pendiente — PASA / NO PASA, según el resultado obtenido._
+**PASA.** El control dio 200 y los 7 casos inválidos que llegaron a la aplicación dieron 400 `id_invalido`, consistente con `idValido()`. El caso 05 no se puede atribuir a `idValido()` porque nunca llegó al servidor de la app: lo bloqueó antes una capa anterior (WAF de Cloudflare).
 
 ## 8. Hallazgos
 
-_Pendiente — anotar aquí cualquier caso que haya devuelto HTTP 200 o 500 en vez de 400._
+Ninguno que indique un hueco de validación. Como nota positiva: el caso 05 (payload tipo `DROP TABLE`) muestra **defensa en profundidad en dos capas distintas** — el WAF de Cloudflare lo frena en el borde, y de no hacerlo, `idValido()` lo habría rechazado igual al no ser un entero positivo.
 
 ## 9. Pendiente
 
-- Ejecutar el script contra el ambiente real y completar las secciones 6-8.
-- Adjuntar la carpeta de evidencia (`resultado-validacion-servidor-*/`) como anexo del informe.
+Ninguno — ficha cerrada con evidencia real.

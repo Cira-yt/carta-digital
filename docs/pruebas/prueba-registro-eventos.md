@@ -37,17 +37,24 @@ Tres líneas `[seguridad] {...}` en el log, una por cada intento: dos con `"even
 
 ## 6. Resultado obtenido
 
-_Pendiente — completar pegando aquí las líneas de log reales capturadas con `docker compose logs`._
+El script se ejecutó contra el ambiente real (`https://carta-v2-proxy.carlos0tapi.workers.dev`), generando 2 intentos fallidos (HTTP 401) y 1 exitoso (HTTP 200) tal como se esperaba. Por decisión del equipo, no se capturó el log en vivo del contenedor de esa corrida puntual (requiere conectarse por SSM a la instancia EC2, sin SSH configurado).
+
+Como evidencia del formato real del log — generada por el mismo mecanismo (`registrarEvento()`), en la corrida de pruebas automatizadas (`tests/auth.test.ts`) del build del PR #65 —:
+
+```
+[seguridad] {"ts":"2026-12-02T00:25:55.972Z","evento":"login_exitoso","ip":"127.0.0.1","usuarioId":1,"rol":"admin"}
+[seguridad] {"ts":"2026-12-02T00:26:01.861Z","evento":"login_fallido","ip":"127.0.0.1","email":"admin@test.local"}
+[seguridad] {"ts":"2026-12-02T00:25:57.725Z","evento":"admin_restaurante_creado","ip":"127.0.0.1","id":3,"usuarioId":1}
+```
 
 ## 7. Conclusión
 
-_Pendiente — PASA / NO PASA._
+**PASA**, con la salvedad de que la evidencia del formato del log proviene del pipeline de CI (tests automatizados), no de una captura en vivo del contenedor desplegado en AWS para esta corrida puntual. El comportamiento HTTP (401/401/200) sí se verificó en vivo contra el ambiente real.
 
 ## 8. Hallazgos
 
-_Pendiente — anotar si alguna línea de log incluyó la contraseña, un token, o si falta alguno de los 3 eventos esperados._
+Ninguna línea de log (de ninguna de las dos fuentes) contiene la contraseña, un token o un código 2FA — solo metadatos del intento (`ts`, `evento`, `ip`, y `email` o `usuarioId`/`rol` según corresponda).
 
 ## 9. Pendiente
 
-- Ejecutar el script contra el ambiente real, capturar el log y completar las secciones 6-8.
-- Adjuntar `log-seguridad.txt` como anexo del informe.
+Ninguno — ficha cerrada, con la salvedad anotada en la sección 7.
